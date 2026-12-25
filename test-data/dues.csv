@@ -1,0 +1,12 @@
+code,payer_name,phone,description,amount,due_date
+PG101-DEC,Rahul Sharma,9000000001,December rent room 101,7500,2026-12-05
+PG102-DEC,Priya Nair,9000000002,December rent room 102,8000,2026-12-05
+PG103-DEC,Amit Kumar,9000000003,December rent room 103,6500,2026-12-05
+PG104-DEC,Amit Verma,9000000004,December rent room 104,6500,2026-12-05
+PG105-NOV,Sneha Reddy,9000000005,November rent room 105,7000,2026-11-05
+PG105-DEC,Sneha Reddy,9000000005,December rent room 105,7000,2026-12-05
+PG106-DEC,Mohammed Irfan,9000000006,December rent room 106,9000,2026-12-05
+PG107-DEC,Kavya Iyer,9000000007,December rent room 107,8500,2026-12-05
+PG108-DEC,Deepak Singh,9000000008,December rent room 108,7200,2026-12-05
+PG109-DEC,Anjali Gupta,,December rent room 109,7800,2026-12-05
+PG110-DEC,Vikram Rao,9000000010,December rent room 110,6000,2026-12-31

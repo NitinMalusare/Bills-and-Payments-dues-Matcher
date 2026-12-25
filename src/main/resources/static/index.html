@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dues matcher</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 860px; padding: 16px; color: #1c2430; background: #f7f7f5; }
+  h1 { font-size: 1.4rem; margin-bottom: 4px; } h2 { font-size: 1.1rem; margin-top: 28px; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 8px 0; }
+  .totals { display: flex; gap: 8px; flex-wrap: wrap; } .totals .card { flex: 1; min-width: 120px; }
+  .totals b { display: block; font-size: 1.3rem; }
+  button, select, a.button { font: inherit; padding: 8px 12px; border-radius: 6px; border: 1px solid #888; background: #fff; color: inherit; text-decoration: none; max-width: 100%; }
+  .PAID { color: #176b33; } .PART_PAID { color: #8a5a00; } .OPEN { color: #a4262c; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  small { color: #586174; } #log { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Dues matcher</h1>
+<small>Who has paid, who has not, and which payments need a look.</small>
+
+<div class="card">
+  <div class="row"><label>1. Who owes what (CSV) <input type="file" id="duesFile" accept=".csv"></label></div>
+  <div class="row"><label>2. Payments received (CSV) <input type="file" id="stmtFile" accept=".csv"></label></div>
+  <div class="row"><button id="reset">Clear all data</button></div>
+  <small id="log"></small>
+</div>
+
+<div class="totals" id="totals"></div>
+<h2>Check these</h2><div id="review"></div>
+<h2>Dues</h2><div id="dues"></div>
+<h2>Reminders (overdue)</h2><div id="reminders"></div>
+<h2>Matched payments</h2><div id="matched"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+// Text is always set with textContent, so names and notes from a file are never run as HTML.
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+const rs = n => '\u20B9' + Number(n).toLocaleString('en-IN');
+
+async function api(path, options = {}) {
+  const res = await fetch('/api' + path, { ...options, headers: { 'X-Dues-App': '1' } });
+  const body = await res.text();
+  const data = body ? JSON.parse(body) : null;
+  if (!res.ok) throw new Error(data?.error || data?.message || ('Error ' + res.status));
+  return data;
+}
+
+async function run(work) {
+  try { await work(); } catch (e) { $('log').textContent = e.message; }
+  await refresh();
+}
+
+function upload(input, path) {
+  input.addEventListener('change', () => run(async () => {
+    const form = new FormData();
+    form.append('file', input.files[0]);
+    const r = await api(path, { method: 'POST', body: form });
+    $('log').textContent = `Added ${r.added}, skipped ${r.skipped}\n` + r.messages.join('\n');
+    input.value = '';
+  }));
+}
+upload($('duesFile'), '/dues/import');
+upload($('stmtFile'), '/payments/import');
+$('reset').onclick = () => { if (confirm('Delete all dues and payments?')) run(async () => { await api('/reset', { method: 'POST' }); $('log').textContent = 'Cleared.'; }); };
+
+function button(label, action) { const b = el('button', label); b.onclick = () => run(action); return b; }
+
+function fill(id, items, render, empty) {
+  $(id).replaceChildren(...(items.length ? items.map(render) : [el('small', empty)]));
+}
+
+async function refresh() {
+  const [s, dues, payments, reminders] = await Promise.all(['/summary', '/dues', '/payments', '/reminders'].map(p => api(p)));
+  $('totals').replaceChildren(...[['Billed', rs(s.billed)], ['Received', rs(s.collected)], ['Still owed', rs(s.outstanding)], ['To check', s.needsReview + s.unmatched]]
+    .map(([k, v]) => { const c = el('div', null, 'card'); c.append(el('small', k), el('b', v)); return c; }));
+
+  const byId = Object.fromEntries(dues.map(d => [d.id, d]));
+  const describe = p => `${rs(p.amount)} from ${p.payerName || 'unknown'} on ${p.paidOn}`;
+
+  fill('review', payments.filter(p => p.status === 'REVIEW' || p.status === 'UNMATCHED'), p => {
+    const card = el('div', null, 'card'), row = el('div', null, 'row'), select = el('select');
+    select.append(new Option('Choose who this is for', ''));
+    dues.forEach(d => select.append(new Option(`${d.code} - ${d.payerName} - owes ${rs(d.outstanding)}`, d.id)));
+    if (p.dueId) select.value = p.dueId;
+    row.append(select,
+      button('Confirm', async () => { if (!select.value) throw new Error('Choose a due first'); await api(`/payments/${p.id}/match?dueId=${select.value}`, { method: 'POST' }); }),
+      button('Not a due', () => api(`/payments/${p.id}/ignore`, { method: 'POST' })));
+    card.append(el('div', describe(p)), el('small', `Note: ${p.note || '-'} | Ref: ${p.upiRef} | ${p.reason}`), row);
+    return card;
+  }, 'Nothing to check.');
+
+  fill('dues', dues, d => {
+    const c = el('div', null, 'card');
+    c.append(el('div', `${d.code} - ${d.payerName}`), el('small', `Due ${d.dueDate}, billed ${rs(d.amount)}, paid ${rs(d.paid)}${d.excess > 0 ? ', extra ' + rs(d.excess) : ''}`),
+      el('div', d.state === 'PAID' ? 'Paid' : `${d.state === 'PART_PAID' ? 'Part paid' : 'Not paid'}: ${rs(d.outstanding)} left`, d.state));
+    return c;
+  }, 'No dues yet.');
+
+  fill('reminders', reminders, r => {
+    const c = el('div', null, 'card'), row = el('div', null, 'row');
+    if (r.whatsappLink) { const a = el('a', 'Open in WhatsApp', 'button'); a.href = r.whatsappLink; a.target = '_blank'; a.rel = 'noopener noreferrer'; row.append(a); }
+    row.append(button('Copy text', async () => { await navigator.clipboard.writeText(r.message); $('log').textContent = 'Copied.'; }));
+    c.append(el('div', `${r.payerName} - ${rs(r.outstanding)} - ${r.daysOverdue} days late`), el('small', r.message), row);
+    return c;
+  }, 'No reminders due.');
+
+  fill('matched', payments.filter(p => p.status === 'MATCHED'), p => {
+    const c = el('div', null, 'card'), row = el('div', null, 'row');
+    row.append(button('Undo', () => api(`/payments/${p.id}/undo`, { method: 'POST' })));
+    c.append(el('div', `${describe(p)} \u2192 ${byId[p.dueId]?.code}`), el('small', p.reason), row);
+    return c;
+  }, 'None yet.');
+}
+refresh();
+</script>
+</body>
+</html>
